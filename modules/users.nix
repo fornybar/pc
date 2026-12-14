@@ -60,6 +60,7 @@ let
 
 in
 {
+  imports = [ ./security/sudo.nix ];
 
   options = {
     midgard.pc = {
@@ -74,8 +75,6 @@ in
     _module.args = { inherit mapUsers midgardUsers; };
 
     users.mutableUsers = false;
-
-    security.sudo.wheelNeedsPassword = mkDefault true;
 
     users.users = mapUsers (
       _: user: {
