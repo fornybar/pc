@@ -99,6 +99,15 @@
           };
         };
 
+      packages.x86_64-linux.paretosecurity =
+        (nixpkgs.lib.nixosSystem {
+          system = "x86_64-linux";
+          modules = [
+            ./modules/security/paretosecurity.nix
+            { midgard.pc.security.paretosecurity.enable = true; }
+          ];
+        }).config.services.paretosecurity.package;
+
       checks."x86_64-linux" = import ./tests inputs;
 
       formatter."x86_64-linux" = treefmtEval.config.build.wrapper;

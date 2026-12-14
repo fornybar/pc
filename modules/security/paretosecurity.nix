@@ -8,6 +8,7 @@ with lib;
 
 let
   cfg = config.midgard.pc.security.paretosecurity;
+  release = lib.importJSON ./paretosecurity.json;
 
   linkScript = pkgs.writeShellScript "paretosecurity-link" ''
     config="$HOME/.config/pareto.toml"
@@ -39,9 +40,8 @@ in
   config = mkIf cfg.enable {
     services.paretosecurity.enable = true;
     services.paretosecurity.package = pkgs.paretosecurity.overrideAttrs (prev: {
-      version = "0.3.26";
-      src = prev.src.override { hash = "sha256-6oTGto6/GarCdl+BmUR1iLlpgRXsQS3gEEe7WXJcVBE="; };
-      vendorHash = "sha256-tQkiAVrV1Tjv1VlBJWtfP9vBiiK845EBqM7QvJVsVB8=";
+      inherit (release) version vendorHash;
+      src = prev.src.override { inherit (release) hash; };
     });
 
     systemd.user.services.paretosecurity-link = mkIf (cfg.inviteUrlFile != null) {
