@@ -37,7 +37,7 @@ jobs:
           if [[ $current == "$latest" ]] || ! printf '%s\n' "$current" "$latest" | sort -VC; then
             exit 0
           fi
-          count=$(gh api "repos/$GITHUB_REPOSITORY/pulls?state=all&head=fornybar:$BRANCH_PREFIX$latest&per_page=1" --jq length)
+          count=$(gh api "repos/$GITHUB_REPOSITORY/pulls?state=all&head=$GITHUB_REPOSITORY_OWNER:$BRANCH_PREFIX$latest&per_page=1" --jq length)
           if [[ $count == 0 ]]; then
             echo "version=$latest" >> "$GITHUB_OUTPUT"
           fi
