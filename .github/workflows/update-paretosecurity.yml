@@ -1,0 +1,103 @@
+name: Update Pareto Security
+
+on:
+  schedule:
+    - cron: "23 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency: update-paretosecurity
+
+env:
+  PIN: modules/security/paretosecurity.json
+  BRANCH_PREFIX: automated/paretosecurity-
+
+jobs:
+  check:
+    if: github.repository == 'fornybar/pc' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      candidate: ${{ steps.build.outputs.candidate }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Find a new stable release without an existing PR
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          current=$(jq -er .version "$PIN")
+          latest=$(gh api repos/ParetoSecurity/agent/releases/latest --jq .tag_name)
+          [[ $latest =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if [[ $current == "$latest" ]] || ! printf '%s\n' "$current" "$latest" | sort -VC; then
+            exit 0
+          fi
+          count=$(gh api "repos/$GITHUB_REPOSITORY/pulls?state=all&head=$GITHUB_REPOSITORY_OWNER:$BRANCH_PREFIX$latest&per_page=1" --jq length)
+          if [[ $count == 0 ]]; then
+            echo "version=$latest" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+        if: steps.release.outputs.version != ''
+        with:
+          set_as_trusted_user: false
+      - name: Refresh both hashes and test the packaged binary
+        if: steps.release.outputs.version != ''
+        id: build
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          set -euo pipefail
+          nix run --inputs-from . nixpkgs#nix-update -- \
+            --flake --override-filename "$PIN" --version "$VERSION" paretosecurity
+          nix build --no-link -L .#checks.x86_64-linux.test-paretosecurity
+          candidate=$(jq -ce --arg version "$VERSION" 'select(.version == $version)' "$PIN")
+          echo "candidate=$candidate" >> "$GITHUB_OUTPUT"
+
+  propose:
+    needs: check
+    if: needs.check.outputs.candidate != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Publish a signed update on a new branch and open a PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE: ${{ needs.check.outputs.candidate }}
+        run: |
+          set -euo pipefail
+          api="repos/$GITHUB_REPOSITORY"
+          gh api "$api/codeowners/errors?ref=$GITHUB_SHA" | jq -e '.errors == []'
+          pin=$(jq -en --argjson pin "$CANDIDATE" '
+            $pin | {version, hash, vendorHash}
+            | select(.version | test("^[0-9]+[.][0-9]+[.][0-9]+\\z"))
+            | select([.hash, .vendorHash] | all(test("^sha256-[A-Za-z0-9+/]{43}=\\z")))
+          ')
+          version=$(jq -r .version <<< "$pin")
+          branch="$BRANCH_PREFIX$version"
+          title="fix(security): bump paretosecurity to $version"
+
+          base_tree=$(gh api "$api/commits/main" | jq -er --arg sha "$GITHUB_SHA" '
+            if .sha == $sha then .commit.tree.sha else error("main changed during the build") end
+          ')
+          tree=$(gh api "$api/git/trees" -f base_tree="$base_tree" \
+            -f "tree[][path]=$PIN" -f 'tree[][mode]=100644' \
+            -f 'tree[][type]=blob' -f "tree[][content]=$pin"$'\n' --jq .sha)
+          commit=$(gh api "$api/git/commits" -f message="$title" -f tree="$tree" \
+            -f "parents[]=$GITHUB_SHA" | jq -er '
+              if .verification.verified == true then .sha else error("GitHub could not verify the commit") end
+            ')
+          gh api "$api/git/refs" -f ref="refs/heads/$branch" -f sha="$commit" --silent
+          gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "$branch" \
+            --title "$title" --body-file - <<EOF
+          [Release notes](https://github.com/ParetoSecurity/agent/releases/tag/$version)
+
+          The NixOS package built and passed \`paretosecurity --version\`.
+          Review changes to device checks before merging.
+          EOF

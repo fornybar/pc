@@ -1,0 +1,4 @@
+/.github/CODEOWNERS @fornybar/platform
+/.github/workflows/update-paretosecurity.yml @fornybar/platform
+/modules/security/paretosecurity.json @fornybar/platform
+/modules/security/paretosecurity.nix @fornybar/platform
